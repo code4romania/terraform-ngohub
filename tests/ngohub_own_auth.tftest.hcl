@@ -1,6 +1,7 @@
 # Plans the configuration with mocked providers (no AWS access, no state) and checks what the
-# NGO Hub own-login switch (ngohub_own_auth_enabled, T1) does. Runs on the same Terraform as the
-# workspace (1.9.8; no override_during, which needs 1.11), e.g. in Docker:
+# NGO Hub own-login switch (ngohub_own_auth_enabled, T1) and VIC's login with NGO Hub
+# (vic_ngohub_login_enabled, T2) do. Runs on the same Terraform as the workspace (1.9.8; no
+# override_during, which needs 1.11), e.g. in Docker:
 #   terraform init -backend=false && terraform test
 
 mock_provider "aws" {
@@ -109,6 +110,9 @@ variables {
   ngohub_auth_token_key   = "k"
   ngohub_oidc_jwks        = "k"
   ngohub_oidc_cookie_keys = "k"
+
+  vic_ngohub_login_enabled = true
+  vic_ngohub_client_secret = "s"
 }
 
 run "production_ignores_the_switch" {
@@ -116,7 +120,10 @@ run "production_ignores_the_switch" {
 
   plan_options {
     # Only what the switch touches: SES DKIM, ACM validation and S3 policies cannot be planned on mocks.
-    target = [aws_secretsmanager_secret_version.ngohub_auth, module.ngohub_frontend, module.ngohub_backend]
+    target = [
+      aws_secretsmanager_secret_version.ngohub_auth, aws_secretsmanager_secret_version.vic_auth,
+      module.ngohub_frontend, module.ngohub_backend, module.vic_frontend, module.vic_backend,
+    ]
   }
 
   assert {
@@ -131,18 +138,30 @@ run "production_ignores_the_switch" {
     condition     = local.ngohub.backend.image.tag == "2.0.3"
     error_message = "production keeps the pinned NGO Hub image"
   }
+  assert {
+    condition     = !local.vic_ngohub_login && local.vic_ngohub_environment == [] && local.vic_ngohub_secrets == []
+    error_message = "no NGO Hub login settings for VIC in production"
+  }
+  assert {
+    condition     = !can(jsondecode(aws_secretsmanager_secret_version.vic_auth.secret_string).ngohub_oidc_client_secret)
+    error_message = "production's vic_auth secret must not get the NGO Hub key"
+  }
 }
 
 run "staging_with_the_switch_off_is_unchanged" {
   command = plan
 
   plan_options {
-    target = [aws_secretsmanager_secret_version.ngohub_auth, module.ngohub_frontend, module.ngohub_backend]
+    target = [
+      aws_secretsmanager_secret_version.ngohub_auth, aws_secretsmanager_secret_version.vic_auth,
+      module.ngohub_frontend, module.ngohub_backend, module.vic_frontend, module.vic_backend,
+    ]
   }
 
   variables {
-    environment             = "staging"
-    ngohub_own_auth_enabled = false
+    environment              = "staging"
+    ngohub_own_auth_enabled  = false
+    vic_ngohub_login_enabled = false
   }
 
   assert {
@@ -153,13 +172,20 @@ run "staging_with_the_switch_off_is_unchanged" {
     condition     = local.ngohub_own_auth_environment == [] && local.ngohub_own_auth_secrets == []
     error_message = "settings added with the switch off"
   }
+  assert {
+    condition     = local.vic_ngohub_environment == [] && local.vic_ngohub_secrets == []
+    error_message = "VIC settings added with the switch off"
+  }
 }
 
 run "staging_own_auth" {
   command = plan
 
   plan_options {
-    target = [aws_secretsmanager_secret_version.ngohub_auth, module.ngohub_frontend, module.ngohub_backend]
+    target = [
+      aws_secretsmanager_secret_version.ngohub_auth, aws_secretsmanager_secret_version.vic_auth,
+      module.ngohub_frontend, module.ngohub_backend, module.vic_frontend, module.vic_backend,
+    ]
   }
 
   variables {
@@ -184,7 +210,10 @@ run "staging_own_auth_refuses_missing_keys" {
   command = plan
 
   plan_options {
-    target = [aws_secretsmanager_secret_version.ngohub_auth, module.ngohub_frontend, module.ngohub_backend]
+    target = [
+      aws_secretsmanager_secret_version.ngohub_auth, aws_secretsmanager_secret_version.vic_auth,
+      module.ngohub_frontend, module.ngohub_backend, module.vic_frontend, module.vic_backend,
+    ]
   }
 
   variables {
@@ -193,4 +222,75 @@ run "staging_own_auth_refuses_missing_keys" {
   }
 
   expect_failures = [aws_secretsmanager_secret_version.ngohub_auth]
+}
+
+run "staging_vic_login_needs_own_auth" {
+  command = plan
+
+  plan_options {
+    target = [
+      aws_secretsmanager_secret_version.ngohub_auth, aws_secretsmanager_secret_version.vic_auth,
+      module.ngohub_frontend, module.ngohub_backend, module.vic_frontend, module.vic_backend,
+    ]
+  }
+
+  variables {
+    environment             = "staging"
+    ngohub_own_auth_enabled = false
+  }
+
+  assert {
+    condition     = !local.vic_ngohub_login && local.vic_ngohub_environment == []
+    error_message = "VIC's NGO Hub login without NGO Hub's own login"
+  }
+}
+
+run "staging_vic_login" {
+  command = plan
+
+  plan_options {
+    target = [
+      aws_secretsmanager_secret_version.ngohub_auth, aws_secretsmanager_secret_version.vic_auth,
+      module.ngohub_frontend, module.ngohub_backend, module.vic_frontend, module.vic_backend,
+    ]
+  }
+
+  variables {
+    environment = "staging"
+  }
+
+  assert {
+    condition     = [for e in local.vic_ngohub_environment : e.value if e.name == "NGOHUB_ISSUER"][0] == "https://id-staging.ngohub.test"
+    error_message = "VIC uses NGO Hub's staging issuer"
+  }
+  assert {
+    condition     = [for e in local.vic_ngohub_environment : e.value if e.name == "NGOHUB_REDIRECT_URI"][0] == "https://vic-staging.ngohub.test/login/ngohub/callback"
+    error_message = "VIC's redirect URI"
+  }
+  assert {
+    condition     = [for e in local.vic_ngohub_environment : e.value if e.name == "NGOHUB_CLIENT_ID"][0] == "vic"
+    error_message = "VIC's client id"
+  }
+  assert {
+    condition     = length(local.vic_ngohub_secrets) == 1 && local.vic_ngohub_secrets[0].name == "NGOHUB_CLIENT_SECRET"
+    error_message = "the client secret reaches VIC's task"
+  }
+}
+
+run "staging_vic_login_refuses_missing_secret" {
+  command = plan
+
+  plan_options {
+    target = [
+      aws_secretsmanager_secret_version.ngohub_auth, aws_secretsmanager_secret_version.vic_auth,
+      module.ngohub_frontend, module.ngohub_backend, module.vic_frontend, module.vic_backend,
+    ]
+  }
+
+  variables {
+    environment              = "staging"
+    vic_ngohub_client_secret = ""
+  }
+
+  expect_failures = [aws_secretsmanager_secret_version.vic_auth]
 }

@@ -86,7 +86,30 @@ Inside the container:
   asks for `organization`) fails with `invalid_scope`. The localhost redirect is for VIC's local
   development and works only on staging (`OIDC_ALLOW_LOCALHOST_REDIRECTS`). With `--application-id`
   the login email says "în VIC prin NGO Hub". It prints the client secret once; it goes to VIC's
-  staging settings.
+  staging settings (section 5).
+
+## 5. VIC: "Continuă cu NGO Hub"
+
+Needs NGO Hub's own login on (sections 1–3) and a VIC image and Amplify branch (`develop`) with
+the feature (vic PR #747, a `v2.0.0-rc.N` tag after it). Off, VIC is unchanged.
+
+1. Register VIC as a client (section 4) and keep the printed secret.
+2. Staging workspace: `vic_ngohub_client_secret` (**sensitive**) = that secret, then
+   `vic_ngohub_login_enabled = true` (or merge the change that turns it on).
+3. Plan. Expected, and nothing else for VIC:
+   - the VIC task definition gets `NGOHUB_ISSUER` (`https://id-staging.<root>`), `NGOHUB_CLIENT_ID`
+     (`vic`), `NGOHUB_REDIRECT_URI`, `NGOHUB_LOGO_HOSTS` and the secret `NGOHUB_CLIENT_SECRET`;
+   - the `vic_auth` secret gets the `ngohub_oidc_client_secret` key;
+   - VIC's Amplify app gets `VITE_NGOHUB_ENABLED`.
+   Without the secret the plan stops with a precondition error.
+4. Apply, then start a new Amplify build of VIC's `develop`.
+5. Check: `https://vic-staging.<root>/login` shows "Continuă cu NGO Hub"; it goes to NGO Hub's login
+   (the staging basic auth comes first), the email says "în VIC prin NGO Hub", and after the code the
+   browser is back in VIC, logged in as the NGO's admin (or on the prefilled registration for an NGO
+   VIC does not know yet).
+
+Rollback: `vic_ngohub_login_enabled = false` and apply; the button disappears after the next Amplify
+build. A new secret: `oidc:register-client -- --client-id vic --rotate`, then update the variable.
 
 ## Rollback
 
