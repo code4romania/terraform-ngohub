@@ -39,9 +39,9 @@ The file (mode 0600) holds `ngohub_jwt_private_key`, `ngohub_jwt_public_key`, `n
 `ngohub_auth_token_key`, `ngohub_oidc_jwks`, `ngohub_oidc_cookie_keys`. Keep it out of git and chat,
 and delete it once the values are in the workspace.
 
-## 2. Terraform Cloud, staging workspace
+## 2. Terrakube, staging workspace
 
-1. Add the six values as **sensitive** terraform variables.
+1. Add the six values as **sensitive** Terraform variables (workspace Variables, category Terraform).
 2. Optional: `ngohub_mail_allowlist` (e.g. `*@code4.ro,someone@example.com`) so only those addresses
    get email from staging.
 3. Merge the change that sets `ngohub_own_auth_enabled` to `true` (or set the variable in the workspace).
