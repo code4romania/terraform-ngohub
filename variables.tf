@@ -217,9 +217,9 @@ variable "vic_apple_private_key" {
 ### NGO Hub own login and OIDC provider (staging only; ignored in production)
 
 variable "ngohub_own_auth_enabled" {
-  description = "Staging: run NGO Hub with its own login and as OIDC provider (needs an onghub image and develop branch with the feature, and every ngohub_auth_* value)."
+  description = "Staging: run NGO Hub with its own login and as OIDC provider (needs an onghub image and develop branch with the feature, and every ngohub_auth_* value). On since staging got its keys; production ignores it."
   type        = bool
-  default     = false
+  default     = true
 }
 
 variable "ngohub_jwt_private_key" {
