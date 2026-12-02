@@ -294,3 +294,65 @@ run "staging_vic_login_refuses_missing_secret" {
 
   expect_failures = [aws_secretsmanager_secret_version.vic_auth]
 }
+
+run "production_own_auth_refuses_the_cognito_only_release" {
+  command = plan
+
+  plan_options {
+    target = [
+      aws_secretsmanager_secret_version.ngohub_auth, aws_secretsmanager_secret_version.vic_auth,
+      module.ngohub_frontend, module.ngohub_backend, module.vic_frontend, module.vic_backend,
+    ]
+  }
+
+  variables {
+    ngohub_production_own_auth_enabled = true
+  }
+
+  # production still runs 2.0.3 in locals.tf
+  expect_failures = [aws_secretsmanager_secret_version.ngohub_auth]
+}
+
+run "production_vic_login_refuses_vic_1" {
+  command = plan
+
+  plan_options {
+    target = [
+      aws_secretsmanager_secret_version.ngohub_auth, aws_secretsmanager_secret_version.vic_auth,
+      module.ngohub_frontend, module.ngohub_backend, module.vic_frontend, module.vic_backend,
+    ]
+  }
+
+  variables {
+    ngohub_production_own_auth_enabled  = true
+    vic_production_ngohub_login_enabled = true
+  }
+
+  # production runs NGO Hub 2.0.3 and VIC 1.1.0
+  expect_failures = [aws_secretsmanager_secret_version.ngohub_auth, aws_secretsmanager_secret_version.vic_auth]
+}
+
+run "staging_auth_token_key_rotation" {
+  command = plan
+
+  plan_options {
+    target = [
+      aws_secretsmanager_secret_version.ngohub_auth, aws_secretsmanager_secret_version.vic_auth,
+      module.ngohub_frontend, module.ngohub_backend, module.vic_frontend, module.vic_backend,
+    ]
+  }
+
+  variables {
+    environment                    = "staging"
+    ngohub_auth_token_key_previous = "old"
+  }
+
+  assert {
+    condition     = length(local.ngohub_own_auth_secrets) == 6 && contains([for e in local.ngohub_own_auth_secrets : e.name], "AUTH_TOKEN_KEY_PREVIOUS")
+    error_message = "AUTH_TOKEN_KEY_PREVIOUS while rotating"
+  }
+  assert {
+    condition     = [for e in local.ngohub_own_auth_environment : e.value if e.name == "OIDC_ALLOW_LOCALHOST_REDIRECTS"][0] == "true"
+    error_message = "staging allows VIC's local development client"
+  }
+}

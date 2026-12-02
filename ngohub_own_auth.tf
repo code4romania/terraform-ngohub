@@ -1,4 +1,4 @@
-# NGO Hub own login and OIDC provider (onghub O1-O15), staging only: see local.ngohub_own_auth.
+# NGO Hub own login and OIDC provider (onghub O1-O15): see local.ngohub_own_auth.
 # With the switch off nothing here exists and the NGO Hub task definition is unchanged.
 
 locals {
@@ -16,13 +16,19 @@ locals {
       { name = "OIDC_ISSUER_HOST", value = local.ngohub.oidc.domain },
       { name = "OIDC_INTERACTION_URL", value = "https://${local.ngohub.frontend.domain}/interaction" },
       # VIC's local development client (http://localhost:5173) is registered on staging only
-      { name = "OIDC_ALLOW_LOCALHOST_REDIRECTS", value = "true" },
+      { name = "OIDC_ALLOW_LOCALHOST_REDIRECTS", value = local.isProduction ? "false" : "true" },
       { name = "MAIL_ALLOWLIST", value = var.ngohub_mail_allowlist },
     ] : item if local.ngohub_own_auth
   ]
 
+  # AUTH_TOKEN_KEY_PREVIOUS only while an AUTH_TOKEN_KEY rotation runs
+  ngohub_auth_token_key_rotating = var.ngohub_auth_token_key_previous != null && var.ngohub_auth_token_key_previous != ""
+
   ngohub_own_auth_secrets = [
-    for key in ["jwt_private_key", "jwt_public_key", "auth_token_key", "oidc_jwks", "oidc_cookie_keys"] : {
+    for key in concat(
+      ["jwt_private_key", "jwt_public_key", "auth_token_key", "oidc_jwks", "oidc_cookie_keys"],
+      local.ngohub_auth_token_key_rotating ? ["auth_token_key_previous"] : [],
+      ) : {
       name      = upper(key)
       valueFrom = "${one(aws_secretsmanager_secret.ngohub_auth[*].arn)}:${key}::"
     } if local.ngohub_own_auth
@@ -50,13 +56,15 @@ resource "aws_secretsmanager_secret" "ngohub_auth" {
 resource "aws_secretsmanager_secret_version" "ngohub_auth" {
   count     = local.ngohub_own_auth ? 1 : 0
   secret_id = aws_secretsmanager_secret.ngohub_auth[0].id
-  secret_string = jsonencode({
+  secret_string = jsonencode(merge({
     jwt_private_key  = var.ngohub_jwt_private_key
     jwt_public_key   = var.ngohub_jwt_public_key
     auth_token_key   = var.ngohub_auth_token_key
     oidc_jwks        = var.ngohub_oidc_jwks
     oidc_cookie_keys = var.ngohub_oidc_cookie_keys
-  })
+    },
+    { for key, value in { auth_token_key_previous = var.ngohub_auth_token_key_previous } : key => value if local.ngohub_auth_token_key_rotating },
+  ))
 
   lifecycle {
     # An empty key would start the task with own auth half configured.
@@ -67,7 +75,12 @@ resource "aws_secretsmanager_secret_version" "ngohub_auth" {
           var.ngohub_auth_token_key, var.ngohub_oidc_jwks, var.ngohub_oidc_cookie_keys,
         ] : value != null && value != ""
       ])
-      error_message = "ngohub_own_auth_enabled needs ngohub_jwt_private_key, ngohub_jwt_public_key, ngohub_jwt_key_id, ngohub_auth_token_key, ngohub_oidc_jwks and ngohub_oidc_cookie_keys."
+      error_message = "NGO Hub's own login needs ngohub_jwt_private_key, ngohub_jwt_public_key, ngohub_jwt_key_id, ngohub_auth_token_key, ngohub_oidc_jwks and ngohub_oidc_cookie_keys."
+    }
+    # 2.0.3 is the last Cognito-only release: own login on it would start a task that logs nobody in.
+    precondition {
+      condition     = local.ngohub.backend.image.tag != "2.0.3"
+      error_message = "NGO Hub's own login needs an onghub release with it (2.1.0 or later) in locals.tf, not 2.0.3."
     }
   }
 }

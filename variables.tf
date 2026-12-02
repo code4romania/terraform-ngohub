@@ -289,3 +289,30 @@ variable "vic_ngohub_client_secret" {
   sensitive   = true
   default     = null
 }
+
+### Production switches (docs/ngohub-own-auth-production.md). Separate from staging's on purpose.
+
+variable "ngohub_production_own_auth_enabled" {
+  description = "Production: run NGO Hub with its own login and as OIDC provider (needs an onghub release with it in locals.tf and every ngohub_* key)."
+  type        = bool
+  default     = false
+}
+
+variable "vic_production_ngohub_login_enabled" {
+  description = "Production: \"Continuă cu NGO Hub\" in VIC (needs ngohub_production_own_auth_enabled, VIC 2.x and vic_ngohub_client_secret)."
+  type        = bool
+  default     = false
+}
+
+variable "ngohub_production_ecs_exec_enabled" {
+  description = "Production: ECS Exec into the NGO Hub task (auth:migrate, oidc:register-client), only during the change windows."
+  type        = bool
+  default     = false
+}
+
+variable "ngohub_auth_token_key_previous" {
+  description = "The previous NGO Hub AUTH_TOKEN_KEY, only while rotating it (opens client secrets sealed with the old key)."
+  type        = string
+  sensitive   = true
+  default     = null
+}

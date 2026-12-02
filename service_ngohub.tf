@@ -113,8 +113,9 @@ module "ngohub_backend" {
   image_repo = local.ngohub.backend.image.repo
   image_tag  = local.ngohub.backend.image.tag
 
-  # Staging with own auth: ECS Exec runs the one-off commands (auth:migrate, oidc:register-client)
-  enable_execute_command = local.ngohub_own_auth
+  # With own auth, ECS Exec runs the one-off commands (auth:migrate, oidc:register-client);
+  # in production only during the change windows (ngohub_production_ecs_exec_enabled)
+  enable_execute_command = local.ngohub_own_auth && (!local.isProduction || var.ngohub_production_ecs_exec_enabled)
 
   use_load_balancer       = true
   lb_dns_name             = aws_lb.main.dns_name

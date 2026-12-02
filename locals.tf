@@ -1,12 +1,13 @@
 locals {
   isProduction = var.environment == "production"
 
-  # NGO Hub own login + OIDC provider (T1). Staging only, and only once switched on: the onghub image and
-  # the Amplify branch must already contain the feature. Off = exactly the current setup.
-  ngohub_own_auth = !local.isProduction && var.ngohub_own_auth_enabled
+  # NGO Hub own login + OIDC provider (T1). Only once switched on: the onghub image and the Amplify branch
+  # must already contain the feature. Off = exactly the current setup. Each environment has its own switch,
+  # so turning staging on can never reach production (docs/ngohub-own-auth-production.md).
+  ngohub_own_auth = local.isProduction ? var.ngohub_production_own_auth_enabled : var.ngohub_own_auth_enabled
 
   # VIC: "Continuă cu NGO Hub" (T2). Needs the NGO Hub provider above and the VIC client registered on it.
-  vic_ngohub_login = local.ngohub_own_auth && var.vic_ngohub_login_enabled
+  vic_ngohub_login = local.ngohub_own_auth && (local.isProduction ? var.vic_production_ngohub_login_enabled : var.vic_ngohub_login_enabled)
 
   namespace  = "ngohub-${var.environment}"
   env_suffix = local.isProduction ? "" : "-${var.environment}"
