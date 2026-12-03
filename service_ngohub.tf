@@ -115,7 +115,6 @@ module "ngohub_backend" {
 
   # Staging with own auth: ECS Exec runs the one-off commands (auth:migrate, oidc:register-client)
   enable_execute_command = local.ngohub_own_auth
-  task_role_arn          = local.ngohub_own_auth ? aws_iam_role.ngohub_ecs_exec[0].arn : ""
 
   use_load_balancer       = true
   lb_dns_name             = aws_lb.main.dns_name
