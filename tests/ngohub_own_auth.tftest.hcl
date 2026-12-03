@@ -116,12 +116,16 @@ run "production_ignores_the_switch" {
 
   plan_options {
     # Only what the switch touches: SES DKIM, ACM validation and S3 policies cannot be planned on mocks.
-    target = [aws_secretsmanager_secret_version.ngohub_auth, module.ngohub_frontend, module.ngohub_backend]
+    target = [aws_secretsmanager_secret_version.ngohub_auth, aws_iam_role_policy.ngohub_ecs_exec, module.ngohub_frontend, module.ngohub_backend]
   }
 
   assert {
     condition     = !local.ngohub_own_auth && length(aws_secretsmanager_secret.ngohub_auth) == 0
     error_message = "the switch took effect in production"
+  }
+  assert {
+    condition     = length(aws_iam_role.ngohub_ecs_exec) == 0
+    error_message = "an ECS Exec task role in production"
   }
   assert {
     condition     = local.ngohub_own_auth_environment == [] && local.ngohub_own_auth_secrets == []
@@ -137,7 +141,7 @@ run "staging_with_the_switch_off_is_unchanged" {
   command = plan
 
   plan_options {
-    target = [aws_secretsmanager_secret_version.ngohub_auth, module.ngohub_frontend, module.ngohub_backend]
+    target = [aws_secretsmanager_secret_version.ngohub_auth, aws_iam_role_policy.ngohub_ecs_exec, module.ngohub_frontend, module.ngohub_backend]
   }
 
   variables {
@@ -153,13 +157,17 @@ run "staging_with_the_switch_off_is_unchanged" {
     condition     = local.ngohub_own_auth_environment == [] && local.ngohub_own_auth_secrets == []
     error_message = "settings added with the switch off"
   }
+  assert {
+    condition     = length(aws_iam_role.ngohub_ecs_exec) == 0
+    error_message = "an ECS Exec task role with the switch off"
+  }
 }
 
 run "staging_own_auth" {
   command = plan
 
   plan_options {
-    target = [aws_secretsmanager_secret_version.ngohub_auth, module.ngohub_frontend, module.ngohub_backend]
+    target = [aws_secretsmanager_secret_version.ngohub_auth, aws_iam_role_policy.ngohub_ecs_exec, module.ngohub_frontend, module.ngohub_backend]
   }
 
   variables {
@@ -178,13 +186,18 @@ run "staging_own_auth" {
     condition     = [for e in local.ngohub_own_auth_environment : e.value if e.name == "OIDC_INTERACTION_URL"][0] == "https://app-staging.ngohub.test/interaction"
     error_message = "the interaction page is on the staging SPA"
   }
+  assert {
+    # ECS refuses enable_execute_command without a task role (Terrakube staging job 686).
+    condition     = length(aws_iam_role.ngohub_ecs_exec) == 1 && length(aws_iam_role_policy.ngohub_ecs_exec) == 1
+    error_message = "ECS Exec needs the task role with the ssmmessages policy"
+  }
 }
 
 run "staging_own_auth_refuses_missing_keys" {
   command = plan
 
   plan_options {
-    target = [aws_secretsmanager_secret_version.ngohub_auth, module.ngohub_frontend, module.ngohub_backend]
+    target = [aws_secretsmanager_secret_version.ngohub_auth, aws_iam_role_policy.ngohub_ecs_exec, module.ngohub_frontend, module.ngohub_backend]
   }
 
   variables {

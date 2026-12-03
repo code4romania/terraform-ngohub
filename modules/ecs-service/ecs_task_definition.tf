@@ -1,7 +1,7 @@
 resource "aws_ecs_task_definition" "this" {
   container_definitions = local.container_definitions
   execution_role_arn    = aws_iam_role.ecs_task_execution_role.arn
-  task_role_arn         = var.task_role_arn != "" ? var.task_role_arn : try(aws_iam_role.ecs_exec_task_role[0].arn, "")
+  task_role_arn         = var.task_role_arn
   family                = var.name
   ipc_mode              = var.ipc_mode
   network_mode          = var.network_mode

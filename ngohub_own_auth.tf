@@ -71,3 +71,42 @@ resource "aws_secretsmanager_secret_version" "ngohub_auth" {
     }
   }
 }
+
+# ECS Exec (enable_execute_command in service_ngohub.tf) runs the SSM agent inside the task, so ECS
+# wants a task role with the ssmmessages permissions; without one it refuses the service update
+# ("a valid taskRoleArn is not being used", Terrakube staging job 686).
+resource "aws_iam_role" "ngohub_ecs_exec" {
+  count              = local.ngohub_own_auth ? 1 : 0
+  name               = "${local.ngohub.namespace}-ecs-exec-task-role"
+  assume_role_policy = data.aws_iam_policy_document.ngohub_ecs_exec_assume.json
+}
+
+data "aws_iam_policy_document" "ngohub_ecs_exec_assume" {
+  statement {
+    actions = ["sts:AssumeRole"]
+
+    principals {
+      type        = "Service"
+      identifiers = ["ecs-tasks.amazonaws.com"]
+    }
+  }
+}
+
+resource "aws_iam_role_policy" "ngohub_ecs_exec" {
+  count  = local.ngohub_own_auth ? 1 : 0
+  name   = "ssm-messages"
+  role   = aws_iam_role.ngohub_ecs_exec[0].id
+  policy = data.aws_iam_policy_document.ngohub_ecs_exec.json
+}
+
+data "aws_iam_policy_document" "ngohub_ecs_exec" {
+  statement {
+    actions = [
+      "ssmmessages:CreateControlChannel",
+      "ssmmessages:CreateDataChannel",
+      "ssmmessages:OpenControlChannel",
+      "ssmmessages:OpenDataChannel",
+    ]
+    resources = ["*"]
+  }
+}

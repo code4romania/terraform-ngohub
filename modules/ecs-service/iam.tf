@@ -43,6 +43,15 @@ resource "aws_iam_role" "ecs_task_execution_role" {
   }
 
   dynamic "inline_policy" {
+    for_each = var.enable_execute_command ? [1] : []
+
+    content {
+      name   = "SSMPolicy"
+      policy = data.aws_iam_policy_document.ssm_policy.json
+    }
+  }
+
+  dynamic "inline_policy" {
     for_each = var.additional_policy == null ? [] : [1]
 
     content {
@@ -63,20 +72,4 @@ resource "aws_iam_role_policy_attachment" "managed_policies_attachment" {
   count      = length(var.managed_policies)
   role       = aws_iam_role.ecs_task_execution_role.name
   policy_arn = var.managed_policies[count.index]
-}
-
-# ECS Exec runs its SSM agent inside the task, so the ssmmessages permissions belong to the task
-# role; ECS refuses enable_execute_command on a task definition without one.
-resource "aws_iam_role" "ecs_exec_task_role" {
-  count = var.enable_execute_command && var.task_role_arn == "" ? 1 : 0
-
-  name               = "${var.name}-ecs-exec-task-role"
-  assume_role_policy = data.aws_iam_policy_document.ecs_task_assume.json
-
-  inline_policy {
-    name   = "SSMPolicy"
-    policy = data.aws_iam_policy_document.ssm_policy.json
-  }
-
-  tags = var.tags
 }
