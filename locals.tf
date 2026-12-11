@@ -29,7 +29,7 @@ locals {
       image = {
         repo = data.aws_ecr_repository.ngohub_backend.repository_url
         # staging runs an onghub release tag (v2.1.0-rc.N on develop)
-        tag = local.isProduction ? "2.0.3" : "2.1.0-rc.2"
+        tag = local.isProduction ? "2.0.3" : "2.1.0-rc.3"
       }
     }
 
@@ -56,7 +56,7 @@ locals {
       image = {
         repo = data.aws_ecr_repository.vic_backend.repository_url
         # VIC 2.0 (own authentication): staging runs a vic release tag (v2.0.0-rc.N on develop)
-        tag = local.isProduction ? "1.1.0" : "2.0.0-rc.8"
+        tag = local.isProduction ? "1.1.0" : "2.0.0-rc.9"
       }
     }
 
