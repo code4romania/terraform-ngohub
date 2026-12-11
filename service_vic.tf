@@ -124,6 +124,8 @@ module "vic_frontend" {
     VITE_TERMS_URL              = "https://www.ngohub.ro/ro/termeni-si-conditii"
     VITE_PRIVACY_URL            = "https://www.ngohub.ro/ro/politica-de-confidentialitate"
     VITE_HELP_CENTER_URL        = "https://www.ngohub.ro/ro/vic"
+    # "Continue with NGO Hub" on the login page, only where VIC has the NGO Hub client (vic_ngohub_login)
+    VITE_NGOHUB_ENABLED = local.vic_ngohub_login ? "true" : "false"
   }
 
   build_spec = <<-EOT
