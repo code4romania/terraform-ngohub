@@ -199,7 +199,7 @@ module "vic_backend" {
     }
   ]
 
-  environment = [
+  environment = concat([
     {
       name  = "ONGHUB_URL"
       value = "https://${local.vic.frontend.domain}"
@@ -342,9 +342,9 @@ module "vic_backend" {
       name  = "REDIS_KEY_PREFIX"
       value = "vic:"
     },
-  ]
+  ], local.vic_ngohub_login_environment)
 
-  secrets = [
+  secrets = concat([
     {
       name      = "ENCRYPTION_KEY"
       valueFrom = aws_secretsmanager_secret.encryption_key.arn
@@ -406,7 +406,7 @@ module "vic_backend" {
       name      = "MAINTENANCE_ALLOWED_IPS"
       valueFrom = "${aws_secretsmanager_secret.vic_auth.arn}:maintenance_allowed_ips::"
     },
-  ]
+  ], local.vic_ngohub_login_secrets)
 
   allowed_secrets = [
     aws_secretsmanager_secret.expo_push_notifications_access_token.arn,
@@ -431,6 +431,7 @@ resource "aws_secretsmanager_secret_version" "vic_auth" {
     auth_token_key          = var.vic_auth_token_key
     apple_private_key       = var.vic_apple_private_key
     maintenance_allowed_ips = var.vic_maintenance_allowed_ips
+    ngohub_client_secret    = coalesce(var.vic_ngohub_client_secret, "")
   })
 }
 
@@ -579,4 +580,28 @@ resource "aws_s3_object" "vic_email_assets" {
       tags = {}
     }
   }
+}
+
+# Login with NGO Hub (OIDC) in VIC: staging only, once NGO Hub runs its own login (ngohub_own_auth) and
+# VIC's client secret is in the workspace. The client is registered at NGO Hub with
+# `npm run oidc:register-client -- --client-id vic ...` (docs/ngohub-own-auth-staging.md). VIC needs all
+# four NGOHUB_* values or none, so without the secret nothing is added.
+locals {
+  vic_ngohub_login = local.ngohub_own_auth && coalesce(var.vic_ngohub_client_secret, "") != ""
+
+  vic_ngohub_login_environment = [
+    for item in [
+      { name = "NGOHUB_ISSUER", value = "https://${local.ngohub.oidc.domain}" },
+      { name = "NGOHUB_CLIENT_ID", value = "vic" },
+      { name = "NGOHUB_REDIRECT_URI", value = "https://${local.vic.frontend.domain}/login/ngohub/callback" },
+      # NGO Hub logos are presigned URLs on its private bucket
+      { name = "NGOHUB_LOGO_HOSTS", value = module.ngohub_s3_private.bucket_regional_domain_name },
+    ] : item if local.vic_ngohub_login
+  ]
+
+  vic_ngohub_login_secrets = [
+    for item in [
+      { name = "NGOHUB_CLIENT_SECRET", valueFrom = "${aws_secretsmanager_secret.vic_auth.arn}:ngohub_client_secret::" },
+    ] : item if local.vic_ngohub_login
+  ]
 }
