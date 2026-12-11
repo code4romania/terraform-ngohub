@@ -29,7 +29,7 @@ locals {
       image = {
         repo = data.aws_ecr_repository.ngohub_backend.repository_url
         # staging runs an onghub release tag (v2.1.0-rc.N on develop)
-        tag = local.isProduction ? "2.0.3" : "2.1.0-rc.1"
+        tag = local.isProduction ? "2.0.3" : "2.1.0-rc.2"
       }
     }
 
