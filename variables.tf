@@ -268,3 +268,10 @@ variable "ngohub_mail_allowlist" {
   type        = string
   default     = ""
 }
+
+variable "vic_ngohub_client_secret" {
+  description = "Staging: VIC's client secret at NGO Hub (login with NGO Hub), printed once by `npm run oidc:register-client -- --client-id vic` in the NGO Hub container. Empty = VIC gets no NGOHUB_* settings."
+  type        = string
+  sensitive   = true
+  default     = null
+}
