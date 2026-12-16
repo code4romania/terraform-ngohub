@@ -1,3 +1,11 @@
+locals {
+  # VIC 2.0 (own authentication) is on in every environment except production, where the
+  # vic_v2_enabled workspace variable switches it on during the launch window. While it is off,
+  # the VIC task and web build keep the 1.x configuration (Cognito, NGO Hub API, image 1.0.20),
+  # so this branch can be merged to main and applied to production before the launch.
+  vic_v2 = var.vic_v2_enabled != null ? var.vic_v2_enabled : !local.isProduction
+}
+
 module "vic_cognito" {
   source = "./modules/cognito"
 
@@ -21,8 +29,9 @@ module "vic_cognito" {
   hmac_secret_key = var.ngohub_hmac_secret_key
 
   # Settings this to false enables user felf-service sign-up in Cognito
-  # We don't want this for ngohub, but we do for vic
-  allow_admin_create_user_only = false
+  # We don't want this for ngohub, but we did for vic 1.x. With VIC 2.0 the old store app may still log in
+  # for a transition period (vic_legacy_mobile_until), but no new account can be created through Cognito.
+  allow_admin_create_user_only = local.vic_v2
 
   username_attributes      = ["email", "phone_number"]
   auto_verified_attributes = ["email"]
@@ -108,25 +117,34 @@ module "vic_frontend" {
 
   github_access_token = var.github_access_token
 
-  environment_variables = {
-    AMPLIFY_MONOREPO_APP_ROOT = "frontend"
+  environment_variables = merge(
+    {
+      AMPLIFY_MONOREPO_APP_ROOT = "frontend"
 
-    VITE_API_URL          = "https://${local.vic.backend.domain}"
-    VITE_APP_FRONTEND_URL = "https://${local.vic.frontend.domain}"
-
-    # VIC 2.0: own authentication (magic link), no Cognito on the web
-    VITE_APP_STORE_URL          = var.vic_app_store_url
-    VITE_PLAY_STORE_URL         = var.vic_play_store_url
-    VITE_MIGRATION_NOTICE_UNTIL = var.vic_migration_notice_until
-    VITE_GOOGLE_CLIENT_ID       = var.vic_google_web_client_id
-    VITE_APPLE_SERVICES_ID      = var.vic_apple_services_id
-    VITE_APPLE_REDIRECT_URI     = "https://${local.vic.frontend.domain}/login"
-    VITE_TERMS_URL              = "https://www.ngohub.ro/ro/termeni-si-conditii"
-    VITE_PRIVACY_URL            = "https://www.ngohub.ro/ro/politica-de-confidentialitate"
-    VITE_HELP_CENTER_URL        = "https://www.ngohub.ro/ro/vic"
-    # "Continue with NGO Hub" on the login page, only where VIC has the NGO Hub client (vic_ngohub_login)
-    VITE_NGOHUB_ENABLED = local.vic_ngohub_login ? "true" : "false"
-  }
+      VITE_API_URL          = "https://${local.vic.backend.domain}"
+      VITE_APP_FRONTEND_URL = "https://${local.vic.frontend.domain}"
+    },
+    local.vic_v2 ? {
+      # VIC 2.0: own authentication (magic link), no Cognito on the web
+      VITE_APP_STORE_URL          = var.vic_app_store_url
+      VITE_PLAY_STORE_URL         = var.vic_play_store_url
+      VITE_MIGRATION_NOTICE_UNTIL = var.vic_migration_notice_until
+      VITE_GOOGLE_CLIENT_ID       = var.vic_google_web_client_id
+      VITE_APPLE_SERVICES_ID      = var.vic_apple_services_id
+      VITE_APPLE_REDIRECT_URI     = "https://${local.vic.frontend.domain}/login"
+      VITE_TERMS_URL              = "https://www.ngohub.ro/ro/termeni-si-conditii"
+      VITE_PRIVACY_URL            = "https://www.ngohub.ro/ro/politica-de-confidentialitate"
+      VITE_HELP_CENTER_URL        = "https://www.ngohub.ro/ro/vic"
+      # "Continue with NGO Hub" on the login page, only where VIC has the NGO Hub client (vic_ngohub_login)
+      VITE_NGOHUB_ENABLED = local.vic_ngohub_login ? "true" : "false"
+      } : {
+      # VIC 1.x: NGO Hub User Pool for VIC Client
+      VITE_AWS_REGION           = var.region
+      VITE_COGNITO_OAUTH_DOMAIN = module.ngohub_cognito.oauth_domain
+      VITE_USER_POOL_CLIENT_ID  = aws_cognito_user_pool_client.vic_ngohub_client.id
+      VITE_USER_POOL_ID         = module.ngohub_cognito.user_pool_id
+    },
+  )
 
   build_spec = <<-EOT
     version: 1
@@ -252,8 +270,8 @@ module "vic_backend" {
     },
     {
       name = "THROTTLE_TTL"
-      # milliseconds (@nestjs/throttler v6); VIC 2.0 refuses values under 1000
-      value = 60000
+      # milliseconds (@nestjs/throttler v6); VIC 2.0 refuses values under 1000, 1.x runs with 60
+      value = local.vic_v2 ? 60000 : 60
     },
     {
       name  = "CACHE_TTL"
@@ -344,6 +362,45 @@ module "vic_backend" {
       name  = "REDIS_KEY_PREFIX"
       value = "vic:"
     },
+    # Old store app (1.0.x) keeps logging in with Cognito until this date; empty = off
+    {
+      name  = "LEGACY_MOBILE_UNTIL"
+      value = var.vic_legacy_mobile_until
+    },
+    {
+      name  = "LEGACY_COGNITO_MOBILE_ISSUER"
+      value = "https://cognito-idp.${var.region}.amazonaws.com/${module.vic_cognito.user_pool_id}"
+    },
+    ], local.vic_v2 ? [] : [
+    # VIC 1.x (Cognito, NGO Hub API): kept until VIC 2.0 is switched on in production
+    {
+      name  = "ONG_HUB_API"
+      value = "https://${local.ngohub.backend.domain}/"
+    },
+    {
+      name  = "COGNITO_CLIENT_ID_MOBILE"
+      value = module.vic_cognito.user_pool_client_id
+    },
+    {
+      name  = "COGNITO_USER_POOL_ID_MOBILE"
+      value = module.vic_cognito.user_pool_id
+    },
+    {
+      name  = "COGNITO_REGION_MOBILE"
+      value = var.region
+    },
+    {
+      name  = "COGNITO_CLIENT_ID_WEB"
+      value = module.ngohub_cognito.user_pool_client_id
+    },
+    {
+      name  = "COGNITO_USER_POOL_ID_WEB"
+      value = module.ngohub_cognito.user_pool_id
+    },
+    {
+      name  = "COGNITO_REGION_WEB"
+      value = var.region
+    },
   ], local.vic_ngohub_login_environment)
 
   secrets = concat([
@@ -387,6 +444,7 @@ module "vic_backend" {
       name      = "EXPO_PUSH_NOTIFICATIONS_ACCESS_TOKEN"
       valueFrom = aws_secretsmanager_secret.expo_push_notifications_access_token.arn
     },
+    ], local.vic_v2 ? [
     # VIC 2.0: own authentication
     {
       name      = "JWT_PRIVATE_KEY"
@@ -408,7 +466,7 @@ module "vic_backend" {
       name      = "MAINTENANCE_ALLOWED_IPS"
       valueFrom = "${aws_secretsmanager_secret.vic_auth.arn}:maintenance_allowed_ips::"
     },
-  ], local.vic_ngohub_login_secrets)
+  ] : [], local.vic_ngohub_login_secrets)
 
   allowed_secrets = [
     aws_secretsmanager_secret.expo_push_notifications_access_token.arn,
@@ -584,12 +642,12 @@ resource "aws_s3_object" "vic_email_assets" {
   }
 }
 
-# Login with NGO Hub (OIDC) in VIC: staging only, once NGO Hub runs its own login (ngohub_own_auth) and
+# Login with NGO Hub (OIDC) in VIC: only with VIC 2.0 (vic_v2), once NGO Hub runs its own login (ngohub_own_auth) and
 # VIC's client secret is in the workspace. The client is registered at NGO Hub with
 # `npm run oidc:register-client -- --client-id vic ...` (docs/ngohub-own-auth-staging.md). VIC needs all
 # four NGOHUB_* values or none, so without the secret nothing is added.
 locals {
-  vic_ngohub_login = local.ngohub_own_auth && coalesce(var.vic_ngohub_client_secret, "") != ""
+  vic_ngohub_login = local.vic_v2 && local.ngohub_own_auth && coalesce(var.vic_ngohub_client_secret, "") != ""
 
   vic_ngohub_login_environment = [
     for item in [
