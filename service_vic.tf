@@ -1,7 +1,7 @@
 locals {
   # VIC 2.0 (own authentication) is on in every environment except production, where the
   # vic_v2_enabled workspace variable switches it on during the launch window. While it is off,
-  # the VIC task and web build keep the 1.x configuration (Cognito, NGO Hub API, image 1.1.0),
+  # the VIC task and web build keep the 1.x configuration (Cognito, NGO Hub API, image 1.0.20),
   # so this branch can be merged to main and applied to production before the launch.
   vic_v2 = var.vic_v2_enabled != null ? var.vic_v2_enabled : !local.isProduction
 }

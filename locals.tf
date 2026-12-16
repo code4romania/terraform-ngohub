@@ -56,8 +56,8 @@ locals {
       image = {
         repo = data.aws_ecr_repository.vic_backend.repository_url
         # VIC 2.0 (own authentication): staging runs a vic release tag (v2.0.0-rc.N on develop);
-        # production stays on 1.1.0 until vic_v2_enabled is set (service_vic.tf)
-        tag = local.isProduction ? (local.vic_v2 ? var.vic_v2_image_tag : "1.1.0") : "2.0.0-rc.10"
+        # production stays on 1.0.20 (what runs today) until vic_v2_enabled is set (service_vic.tf)
+        tag = local.isProduction ? (local.vic_v2 ? var.vic_v2_image_tag : "1.0.20") : "2.0.0-rc.10"
       }
     }
 
