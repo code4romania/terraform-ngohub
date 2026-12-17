@@ -177,6 +177,24 @@ variable "vic_maintenance_allowed_ips" {
   sensitive   = true
 }
 
+variable "vic_review_login_email" {
+  description = "App Store / Google Play review: this email logs in to the VIC 2.0 app with vic_review_login_code (no email sent). Empty: off."
+  type        = string
+  default     = ""
+}
+
+variable "vic_review_login_code" {
+  description = "The store reviewers' fixed 6-digit login code (see vic_review_login_email). Empty: off."
+  type        = string
+  default     = ""
+  sensitive   = true
+
+  validation {
+    condition     = var.vic_review_login_code == "" || can(regex("^[0-9]{6}$", var.vic_review_login_code))
+    error_message = "vic_review_login_code must be empty or 6 digits."
+  }
+}
+
 variable "vic_app_store_url" {
   description = "VIC app link in the App Store (web: update notice)."
   type        = string
