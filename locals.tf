@@ -44,7 +44,8 @@ locals {
       domain = "api-vic${local.env_suffix}.${var.root_domain}"
       image = {
         repo = data.aws_ecr_repository.vic_backend.repository_url
-        tag  = "1.0.20"
+        # VIC 2.0 (own authentication): production stays on 1.0.20 (what runs today) until vic_v2_enabled is set (service_vic.tf)
+        tag = local.isProduction ? (local.vic_v2 ? var.vic_v2_image_tag : "1.0.20") : "1.0.20"
       }
     }
 
