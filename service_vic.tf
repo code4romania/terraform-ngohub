@@ -1,3 +1,11 @@
+locals {
+  # VIC 2.0 (own authentication) is on in every environment except production, where the
+  # vic_v2_enabled workspace variable switches it on during the launch window. While it is off,
+  # the VIC task and web build keep the 1.x configuration (Cognito, NGO Hub API, image 1.0.20),
+  # so this branch can be merged to main and applied to production before the launch.
+  vic_v2 = var.vic_v2_enabled != null ? var.vic_v2_enabled : !local.isProduction
+}
+
 module "vic_cognito" {
   source = "./modules/cognito"
 
@@ -21,8 +29,9 @@ module "vic_cognito" {
   hmac_secret_key = var.ngohub_hmac_secret_key
 
   # Settings this to false enables user felf-service sign-up in Cognito
-  # We don't want this for ngohub, but we do for vic
-  allow_admin_create_user_only = false
+  # We don't want this for ngohub, but we did for vic 1.x. With VIC 2.0 the old store app may still log in
+  # for a transition period (vic_legacy_mobile_until), but no new account can be created through Cognito.
+  allow_admin_create_user_only = local.vic_v2
 
   username_attributes      = ["email", "phone_number"]
   auto_verified_attributes = ["email"]
@@ -108,18 +117,34 @@ module "vic_frontend" {
 
   github_access_token = var.github_access_token
 
-  environment_variables = {
-    AMPLIFY_MONOREPO_APP_ROOT = "frontend"
+  environment_variables = merge(
+    {
+      AMPLIFY_MONOREPO_APP_ROOT = "frontend"
 
-    VITE_API_URL          = "https://${local.vic.backend.domain}"
-    VITE_APP_FRONTEND_URL = "https://${local.vic.frontend.domain}"
-
-    # NGO Hub User Pool for VIC Client
-    VITE_AWS_REGION           = var.region
-    VITE_COGNITO_OAUTH_DOMAIN = module.ngohub_cognito.oauth_domain
-    VITE_USER_POOL_CLIENT_ID  = aws_cognito_user_pool_client.vic_ngohub_client.id
-    VITE_USER_POOL_ID         = module.ngohub_cognito.user_pool_id
-  }
+      VITE_API_URL          = "https://${local.vic.backend.domain}"
+      VITE_APP_FRONTEND_URL = "https://${local.vic.frontend.domain}"
+    },
+    local.vic_v2 ? {
+      # VIC 2.0: own authentication (magic link), no Cognito on the web
+      VITE_APP_STORE_URL          = var.vic_app_store_url
+      VITE_PLAY_STORE_URL         = var.vic_play_store_url
+      VITE_MIGRATION_NOTICE_UNTIL = var.vic_migration_notice_until
+      VITE_GOOGLE_CLIENT_ID       = var.vic_google_web_client_id
+      VITE_APPLE_SERVICES_ID      = var.vic_apple_services_id
+      VITE_APPLE_REDIRECT_URI     = "https://${local.vic.frontend.domain}/login"
+      VITE_TERMS_URL              = "https://www.ngohub.ro/ro/termeni-si-conditii"
+      VITE_PRIVACY_URL            = "https://www.ngohub.ro/ro/politica-de-confidentialitate"
+      VITE_HELP_CENTER_URL        = "https://www.ngohub.ro/ro/vic"
+      # "Continue with NGO Hub" comes later, with NGO Hub's own login
+      VITE_NGOHUB_ENABLED = "false"
+      } : {
+      # VIC 1.x: NGO Hub User Pool for VIC Client
+      VITE_AWS_REGION           = var.region
+      VITE_COGNITO_OAUTH_DOMAIN = module.ngohub_cognito.oauth_domain
+      VITE_USER_POOL_CLIENT_ID  = aws_cognito_user_pool_client.vic_ngohub_client.id
+      VITE_USER_POOL_ID         = module.ngohub_cognito.user_pool_id
+    },
+  )
 
   build_spec = <<-EOT
     version: 1
@@ -194,154 +219,41 @@ module "vic_backend" {
     }
   ]
 
-  environment = [
-    {
-      name  = "ONGHUB_URL"
-      value = "https://${local.vic.frontend.domain}"
-    },
-    {
-      name  = "ONG_HUB_API"
-      value = "https://${local.ngohub.backend.domain}/"
-    },
-    {
-      name  = "NODE_ENV"
-      value = var.environment
-    },
-    {
-      name  = "PORT"
-      value = 80
-    },
-    {
-      name  = "LOGGING_LEVEL"
-      value = var.environment == "production" ? "warn" : "debug"
-    },
-    {
-      name  = "DATABASE_NAME"
-      value = "vic"
-    },
-    {
-      name  = "COGNITO_CLIENT_ID_MOBILE"
-      value = module.vic_cognito.user_pool_client_id
-    },
-    {
-      name  = "COGNITO_USER_POOL_ID_MOBILE"
-      value = module.vic_cognito.user_pool_id
-    },
-    {
-      name  = "COGNITO_REGION_MOBILE"
-      value = var.region
-    },
-    {
-      name  = "COGNITO_CLIENT_ID_WEB"
-      value = module.ngohub_cognito.user_pool_client_id
-    },
-    {
-      name  = "COGNITO_USER_POOL_ID_WEB"
-      value = module.ngohub_cognito.user_pool_id
-    },
-    {
-      name  = "COGNITO_REGION_WEB"
-      value = var.region
-    },
-    {
-      name  = "MAIL_HOST"
-      value = "email-smtp.${var.region}.amazonaws.com"
-    },
-    {
-      name  = "MAIL_PORT"
-      value = 587
-    },
-    {
-      name  = "MAIL_FROM"
-      value = local.mail_from
-    },
-    {
-      name  = "MAIL_CONTACT"
-      value = var.email_contact
-    },
-    {
-      name  = "REDIS_HOST"
-      value = aws_elasticache_cluster.redis.cache_nodes.0.address
-    },
-    {
-      name  = "REDIS_PORT"
-      value = aws_elasticache_cluster.redis.port
-    },
-    {
-      name  = "THROTTLE_LIMIT"
-      value = 600
-    },
-    {
-      name  = "THROTTLE_TTL"
-      value = 60
-    },
-    {
-      name  = "CACHE_TTL"
-      value = 600
-    },
-    {
-      name  = "AWS_S3_BUCKET_NAME"
-      value = module.vic_s3_private.bucket
-    },
-    {
-      name  = "AWS_S3_BUCKET_NAME_PUBLIC"
-      value = module.vic_s3_public.bucket_regional_domain_name
-    },
-    {
-      name  = "AWS_REGION"
-      value = var.region
-    },
-  ]
+  # for-expressions instead of a conditional, so the 1.x list keeps its exact types (numbers stay numbers)
+  # and the task definition is unchanged while vic_v2_enabled is false
+  environment = concat(
+    [for item in local.vic_v1_environment : item if !local.vic_v2],
+    [for item in local.vic_v2_environment : item if local.vic_v2],
+  )
 
-  secrets = [
-    {
-      name      = "ENCRYPTION_KEY"
-      valueFrom = aws_secretsmanager_secret.encryption_key.arn
-    },
-    {
-      name      = "DATABASE_HOST"
-      valueFrom = "${aws_secretsmanager_secret.rds.arn}:host::"
-    },
-    {
-      name      = "DATABASE_PORT"
-      valueFrom = "${aws_secretsmanager_secret.rds.arn}:port::"
-    },
-    {
-      name      = "DATABASE_USER"
-      valueFrom = "${aws_secretsmanager_secret.rds.arn}:username::"
-    },
-    {
-      name      = "DATABASE_PASSWORD"
-      valueFrom = "${aws_secretsmanager_secret.rds.arn}:password::"
-    },
-    {
-      name      = "AWS_ACCESS_KEY_ID"
-      valueFrom = "${module.vic_iam_user.secret_arn}:access_key_id::"
-    },
-    {
-      name      = "AWS_SECRET_ACCESS_KEY"
-      valueFrom = "${module.vic_iam_user.secret_arn}:secret_access_key::"
-    },
-    {
-      name      = "MAIL_USER"
-      valueFrom = "${module.vic_iam_user.secret_arn}:access_key_id::"
-    },
-    {
-      name      = "MAIL_PASS"
-      valueFrom = "${module.vic_iam_user.secret_arn}:ses_smtp_password::"
-    },
-    {
-      name      = "EXPO_PUSH_NOTIFICATIONS_ACCESS_TOKEN"
-      valueFrom = aws_secretsmanager_secret.expo_push_notifications_access_token.arn
-    },
-  ]
+  secrets = concat(
+    [for item in local.vic_v1_secrets : item if !local.vic_v2],
+    [for item in local.vic_v2_secrets : item if local.vic_v2],
+  )
 
-  allowed_secrets = [
+  allowed_secrets = concat([
     aws_secretsmanager_secret.expo_push_notifications_access_token.arn,
     aws_secretsmanager_secret.encryption_key.arn,
     aws_secretsmanager_secret.rds.arn,
     module.vic_iam_user.secret_arn,
-  ]
+  ], local.vic_v2 ? [aws_secretsmanager_secret.vic_auth.arn] : [])
+}
+
+# VIC 2.0 own authentication secrets (one JSON secret, read by key in the task definition).
+# JWT keys are PEM, base64 encoded on one line; the auth token key is 32 random bytes, base64.
+resource "aws_secretsmanager_secret" "vic_auth" {
+  name = "${local.vic.namespace}-auth-${random_string.secrets_suffix.result}"
+}
+
+resource "aws_secretsmanager_secret_version" "vic_auth" {
+  secret_id = aws_secretsmanager_secret.vic_auth.id
+  secret_string = jsonencode({
+    jwt_private_key         = var.vic_jwt_private_key
+    jwt_public_key          = var.vic_jwt_public_key
+    auth_token_key          = var.vic_auth_token_key
+    apple_private_key       = var.vic_apple_private_key
+    maintenance_allowed_ips = var.vic_maintenance_allowed_ips
+  })
 }
 
 resource "aws_secretsmanager_secret" "expo_push_notifications_access_token" {
@@ -479,4 +391,328 @@ resource "aws_s3_object" "vic_email_assets" {
       tags = {}
     }
   }
+}
+
+# VIC 1.x task configuration, exactly as it runs in production today (image 1.0.20, Cognito, NGO Hub API).
+# VIC 2.0 below replaces it when vic_v2_enabled is true.
+locals {
+  vic_v1_environment = [
+    {
+      name  = "ONGHUB_URL"
+      value = "https://${local.vic.frontend.domain}"
+    },
+    {
+      name  = "ONG_HUB_API"
+      value = "https://${local.ngohub.backend.domain}/"
+    },
+    {
+      name  = "NODE_ENV"
+      value = var.environment
+    },
+    {
+      name  = "PORT"
+      value = 80
+    },
+    {
+      name  = "LOGGING_LEVEL"
+      value = var.environment == "production" ? "warn" : "debug"
+    },
+    {
+      name  = "DATABASE_NAME"
+      value = "vic"
+    },
+    {
+      name  = "COGNITO_CLIENT_ID_MOBILE"
+      value = module.vic_cognito.user_pool_client_id
+    },
+    {
+      name  = "COGNITO_USER_POOL_ID_MOBILE"
+      value = module.vic_cognito.user_pool_id
+    },
+    {
+      name  = "COGNITO_REGION_MOBILE"
+      value = var.region
+    },
+    {
+      name  = "COGNITO_CLIENT_ID_WEB"
+      value = module.ngohub_cognito.user_pool_client_id
+    },
+    {
+      name  = "COGNITO_USER_POOL_ID_WEB"
+      value = module.ngohub_cognito.user_pool_id
+    },
+    {
+      name  = "COGNITO_REGION_WEB"
+      value = var.region
+    },
+    {
+      name  = "MAIL_HOST"
+      value = "email-smtp.${var.region}.amazonaws.com"
+    },
+    {
+      name  = "MAIL_PORT"
+      value = 587
+    },
+    {
+      name  = "MAIL_FROM"
+      value = local.mail_from
+    },
+    {
+      name  = "MAIL_CONTACT"
+      value = var.email_contact
+    },
+    {
+      name  = "REDIS_HOST"
+      value = aws_elasticache_cluster.redis.cache_nodes.0.address
+    },
+    {
+      name  = "REDIS_PORT"
+      value = aws_elasticache_cluster.redis.port
+    },
+    {
+      name  = "THROTTLE_LIMIT"
+      value = 600
+    },
+    {
+      name  = "THROTTLE_TTL"
+      value = 60
+    },
+    {
+      name  = "CACHE_TTL"
+      value = 600
+    },
+    {
+      name  = "AWS_S3_BUCKET_NAME"
+      value = module.vic_s3_private.bucket
+    },
+    {
+      name  = "AWS_S3_BUCKET_NAME_PUBLIC"
+      value = module.vic_s3_public.bucket_regional_domain_name
+    },
+    {
+      name  = "AWS_REGION"
+      value = var.region
+    },
+  ]
+
+  vic_v1_secrets = [
+    {
+      name      = "ENCRYPTION_KEY"
+      valueFrom = aws_secretsmanager_secret.encryption_key.arn
+    },
+    {
+      name      = "DATABASE_HOST"
+      valueFrom = "${aws_secretsmanager_secret.rds.arn}:host::"
+    },
+    {
+      name      = "DATABASE_PORT"
+      valueFrom = "${aws_secretsmanager_secret.rds.arn}:port::"
+    },
+    {
+      name      = "DATABASE_USER"
+      valueFrom = "${aws_secretsmanager_secret.rds.arn}:username::"
+    },
+    {
+      name      = "DATABASE_PASSWORD"
+      valueFrom = "${aws_secretsmanager_secret.rds.arn}:password::"
+    },
+    {
+      name      = "AWS_ACCESS_KEY_ID"
+      valueFrom = "${module.vic_iam_user.secret_arn}:access_key_id::"
+    },
+    {
+      name      = "AWS_SECRET_ACCESS_KEY"
+      valueFrom = "${module.vic_iam_user.secret_arn}:secret_access_key::"
+    },
+    {
+      name      = "MAIL_USER"
+      valueFrom = "${module.vic_iam_user.secret_arn}:access_key_id::"
+    },
+    {
+      name      = "MAIL_PASS"
+      valueFrom = "${module.vic_iam_user.secret_arn}:ses_smtp_password::"
+    },
+    {
+      name      = "EXPO_PUSH_NOTIFICATIONS_ACCESS_TOKEN"
+      valueFrom = aws_secretsmanager_secret.expo_push_notifications_access_token.arn
+    },
+  ]
+
+  vic_v2_environment = [
+    {
+      name  = "ONGHUB_URL"
+      value = "https://${local.vic.frontend.domain}"
+    },
+    {
+      name  = "NODE_ENV"
+      value = var.environment
+    },
+    {
+      name  = "PORT"
+      value = 80
+    },
+    {
+      name  = "LOGGING_LEVEL"
+      value = var.environment == "production" ? "warn" : "debug"
+    },
+    {
+      name  = "DATABASE_NAME"
+      value = "vic"
+    },
+    {
+      name  = "MAIL_HOST"
+      value = "email-smtp.${var.region}.amazonaws.com"
+    },
+    {
+      name  = "MAIL_PORT"
+      value = 587
+    },
+    {
+      name  = "MAIL_FROM"
+      value = local.mail_from
+    },
+    {
+      name  = "MAIL_CONTACT"
+      value = var.email_contact
+    },
+    {
+      name  = "REDIS_HOST"
+      value = aws_elasticache_cluster.redis.cache_nodes.0.address
+    },
+    {
+      name  = "REDIS_PORT"
+      value = aws_elasticache_cluster.redis.port
+    },
+    {
+      name  = "THROTTLE_LIMIT"
+      value = 600
+    },
+    {
+      name = "THROTTLE_TTL"
+      # milliseconds (@nestjs/throttler v6); VIC 2.0 refuses values under 1000
+      value = 60000
+    },
+    {
+      name  = "CACHE_TTL"
+      value = 600
+    },
+    {
+      name  = "AWS_S3_BUCKET_NAME"
+      value = module.vic_s3_private.bucket
+    },
+    {
+      name  = "AWS_S3_BUCKET_NAME_PUBLIC"
+      value = module.vic_s3_public.bucket_regional_domain_name
+    },
+    {
+      name  = "AWS_REGION"
+      value = var.region
+    },
+    {
+      name  = "SENTRY_DSN"
+      value = var.sentry_dsn_vic
+    },
+    # VIC 2.0: own authentication (replaces the COGNITO_* variables and ONG_HUB_API)
+    {
+      name  = "JWT_KEY_ID"
+      value = var.vic_jwt_key_id
+    },
+    {
+      name  = "JWT_ACCESS_TTL_SECONDS"
+      value = 900
+    },
+    {
+      name  = "REFRESH_TTL_DAYS_WEB"
+      value = 7
+    },
+    {
+      name  = "REFRESH_TTL_DAYS_MOBILE"
+      value = 30
+    },
+    {
+      name  = "WEB_APP_URL"
+      value = "https://${local.vic.frontend.domain}"
+    },
+    {
+      name  = "CORS_ORIGINS"
+      value = join(",", compact(["https://${local.vic.frontend.domain}", var.environment != "production" ? "http://localhost:5173" : null]))
+    },
+    {
+      name  = "MOBILE_MIN_VERSION"
+      value = var.vic_mobile_min_version
+    },
+    {
+      name  = "MAINTENANCE_MODE"
+      value = var.vic_maintenance_mode
+    },
+    {
+      name  = "GOOGLE_CLIENT_IDS"
+      value = var.vic_google_client_ids
+    },
+    {
+      name  = "APPLE_BUNDLE_ID"
+      value = var.vic_apple_bundle_id
+    },
+    {
+      name  = "APPLE_SERVICES_ID"
+      value = var.vic_apple_services_id
+    },
+    {
+      name  = "APPLE_TEAM_ID"
+      value = var.vic_apple_team_id
+    },
+    {
+      name  = "APPLE_KEY_ID"
+      value = var.vic_apple_key_id
+    },
+    {
+      name  = "APPLE_WEB_REDIRECT_URI"
+      value = "https://${local.vic.frontend.domain}/login"
+    },
+    {
+      name  = "AWS_S3_PUBLIC_BASE_URL"
+      value = "https://${module.vic_s3_public.bucket_regional_domain_name}"
+    },
+    {
+      name  = "REDIS_KEY_PREFIX"
+      value = "vic:"
+    },
+    # Old store app (1.0.x) keeps logging in with Cognito until this date; empty = off
+    {
+      name  = "LEGACY_MOBILE_UNTIL"
+      value = var.vic_legacy_mobile_until
+    },
+    {
+      name  = "LEGACY_COGNITO_MOBILE_ISSUER"
+      value = "https://cognito-idp.${var.region}.amazonaws.com/${module.vic_cognito.user_pool_id}"
+    },
+    {
+      name  = "LEGACY_COGNITO_MOBILE_CLIENT_ID"
+      value = module.vic_cognito.user_pool_client_id
+    },
+  ]
+
+  vic_v2_secrets = concat(local.vic_v1_secrets, [
+    # VIC 2.0: own authentication
+    {
+      name      = "JWT_PRIVATE_KEY"
+      valueFrom = "${aws_secretsmanager_secret.vic_auth.arn}:jwt_private_key::"
+    },
+    {
+      name      = "JWT_PUBLIC_KEY"
+      valueFrom = "${aws_secretsmanager_secret.vic_auth.arn}:jwt_public_key::"
+    },
+    {
+      name      = "AUTH_TOKEN_KEY"
+      valueFrom = "${aws_secretsmanager_secret.vic_auth.arn}:auth_token_key::"
+    },
+    {
+      name      = "APPLE_PRIVATE_KEY"
+      valueFrom = "${aws_secretsmanager_secret.vic_auth.arn}:apple_private_key::"
+    },
+    {
+      name      = "MAINTENANCE_ALLOWED_IPS"
+      valueFrom = "${aws_secretsmanager_secret.vic_auth.arn}:maintenance_allowed_ips::"
+    },
+  ])
 }
