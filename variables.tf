@@ -155,7 +155,7 @@ variable "vic_legacy_mobile_until" {
 variable "vic_v2_image_tag" {
   description = "VIC backend image deployed in production once vic_v2_enabled is true."
   type        = string
-  default     = "2.0.0"
+  default     = "2.0.1"
 }
 
 variable "vic_mobile_min_version" {
