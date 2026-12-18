@@ -247,13 +247,14 @@ resource "aws_secretsmanager_secret" "vic_auth" {
 
 resource "aws_secretsmanager_secret_version" "vic_auth" {
   secret_id = aws_secretsmanager_secret.vic_auth.id
-  secret_string = jsonencode({
+  # review_login_code only when set, so the secret stays the same while no review login is configured
+  secret_string = jsonencode(merge({
     jwt_private_key         = var.vic_jwt_private_key
     jwt_public_key          = var.vic_jwt_public_key
     auth_token_key          = var.vic_auth_token_key
     apple_private_key       = var.vic_apple_private_key
     maintenance_allowed_ips = var.vic_maintenance_allowed_ips
-  })
+  }, local.vic_review_login ? { review_login_code = var.vic_review_login_code } : {}))
 }
 
 resource "aws_secretsmanager_secret" "expo_push_notifications_access_token" {
@@ -538,7 +539,7 @@ locals {
     },
   ]
 
-  vic_v2_environment = [
+  vic_v2_environment = concat([
     {
       name  = "ONGHUB_URL"
       value = "https://${local.vic.frontend.domain}"
@@ -690,7 +691,13 @@ locals {
       name  = "LEGACY_COGNITO_MOBILE_CLIENT_ID"
       value = module.vic_cognito.user_pool_client_id
     },
-  ]
+    ], local.vic_review_login ? [
+    # App Store / Google Play review: this email logs in to the app with REVIEW_LOGIN_CODE
+    {
+      name  = "REVIEW_LOGIN_EMAIL"
+      value = var.vic_review_login_email
+    },
+  ] : [])
 
   vic_v2_secrets = concat(local.vic_v1_secrets, [
     # VIC 2.0: own authentication
@@ -714,5 +721,13 @@ locals {
       name      = "MAINTENANCE_ALLOWED_IPS"
       valueFrom = "${aws_secretsmanager_secret.vic_auth.arn}:maintenance_allowed_ips::"
     },
-  ])
+    ], local.vic_review_login ? [
+    {
+      name      = "REVIEW_LOGIN_CODE"
+      valueFrom = "${aws_secretsmanager_secret.vic_auth.arn}:review_login_code::"
+    },
+  ] : [])
+
+  # Store review login: both the email and the code, or nothing
+  vic_review_login = var.vic_review_login_email != "" && nonsensitive(var.vic_review_login_code != "")
 }
